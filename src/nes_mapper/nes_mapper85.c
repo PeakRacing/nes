@@ -150,12 +150,16 @@ static void nes_mapper_write(nes_t* nes, uint16_t address, uint8_t data) {
         break;
     /* $9010 / $9030: the VRC7 FM (OPLL) register port.  The masked switch value keeps the
        A4->A3 normalisation (those two addresses are the documented exception). */
+#if (NES_ENABLE_EXPANSION_AUDIO == 1)
     case 0x9010u:
     case 0x9030u:
         nes_apu_expansion_write(nes, address, data);
         break;
+#endif
     case 0xE000u:
+#if (NES_ENABLE_EXPANSION_AUDIO == 1)
         nes_apu_expansion_write(nes, address, data);   /* bit6 mutes the FM chip */
+#endif
         r->mirror = data & 0x03u;
         if (nes->nes_rom.four_screen == 0) {
             nes_ppu_screen_mirrors(nes, vrc7_mirror_table[r->mirror]);
@@ -211,7 +215,9 @@ static void nes_mapper_cpu_clock(nes_t* nes, uint16_t cycles) {
 }
 
 int nes_mapper85_init(nes_t* nes) {
+#if (NES_ENABLE_EXPANSION_AUDIO == 1)
     nes->nes_mapper.mapper_audio     = NES_APU_EXP_VRC7;
+#endif
     nes->nes_mapper.mapper_init      = nes_mapper_init;
     nes->nes_mapper.mapper_deinit    = nes_mapper_deinit;
     nes->nes_mapper.mapper_write     = nes_mapper_write;

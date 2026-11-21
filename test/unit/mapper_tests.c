@@ -2419,6 +2419,14 @@ int test_mapper85_vrc7_decode(void) {
     nes_test_cpu_write(nes, 0xD008u, 0x11u);
     TEST_EQ_U32(0x11u, (uint32_t)(nes->nes_ppu.pattern_table[7] - chr) / 1024u);
 
+    /* Mirroring shares $E000 with FM mute, including on builds without FM. */
+    nes_test_cpu_write(nes, 0xE000u, 0x40u);
+    TEST_CHECK(nes->nes_ppu.name_table[0] != nes->nes_ppu.name_table[1]);
+    TEST_CHECK(nes->nes_ppu.name_table[0] == nes->nes_ppu.name_table[2]);
+    nes_test_cpu_write(nes, 0xE000u, 0x01u);
+    TEST_CHECK(nes->nes_ppu.name_table[0] == nes->nes_ppu.name_table[1]);
+    TEST_CHECK(nes->nes_ppu.name_table[0] != nes->nes_ppu.name_table[2]);
+
     test_fixture_free(&f);
     return TEST_PASS;
 }
