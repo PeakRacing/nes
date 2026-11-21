@@ -122,6 +122,33 @@ int test_apu_frame_irq(void) {
     return TEST_PASS;
 }
 
+/* HSync precedes the end-of-line APU step. Snapshot all visible lines so a
+ * one-line shift is caught even if four calls still produce identical PCM. */
+static uint64_t apu_hsync_clocks[NES_HEIGHT];
+static void apu_hsync_probe(nes_t* nes) {
+    apu_hsync_clocks[nes->scanline] = nes->nes_apu.clock_count;
+}
+
+int test_apu_scanline_schedule(void) {
+    test_fixture_t f;
+    TEST_CHECK(apu_fixture(&f));
+    nes_t* nes = f.nes;
+    nes->nes_mapper.mapper_hsync = apu_hsync_probe;
+    for (unsigned pal = 0; pal <= 1; ++pal) {
+        if (pal) nes_timing_set_pal(nes);
+        const unsigned period = pal ? 78u : 66u;
+        const uint64_t before = nes->nes_apu.clock_count;
+        TEST_CHECK(nes_test_run_frames(nes, 2) == NES_OK);
+        for (unsigned line = 0; line < NES_HEIGHT; ++line) {
+            TEST_CHECK(apu_hsync_clocks[line] == before + 5u + line / period);
+        }
+        TEST_CHECK(nes->nes_apu.clock_count == before + 8u);
+        TEST_EQ_U32(0, nes->nes_apu.sample_index);
+    }
+    test_fixture_free(&f);
+    return TEST_PASS;
+}
+
 int test_apu_dmc(void) {
     test_fixture_t f;
     TEST_CHECK(apu_fixture(&f));

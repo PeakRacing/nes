@@ -38,6 +38,7 @@ const nes_test_case_t* test_cases(size_t* count) {
         {"ppu", "ntsc/pal scanline timing", test_ppu_timing_regions},
         {"apu", "length counters and 4015", test_apu_length_counters},
         {"apu", "frame counter irq", test_apu_frame_irq},
+        {"apu", "ntsc/pal scanline schedule", test_apu_scanline_schedule},
         {"apu", "dmc sample playback", test_apu_dmc},
 #if (NES_ENABLE_EXPANSION_AUDIO == 1)
         {"apu", "expansion audio", test_apu_expansion_audio},

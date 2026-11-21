@@ -685,6 +685,8 @@ void nes_run(nes_t* nes){
             }
         }
 #if (NES_ENABLE_SOUND==1)
+        const uint16_t apu_period = nes->timing.apu_frame_divisor;
+        uint16_t next_apu_line = apu_period - 1u;
         NES_PROF_BEGIN(nes, NES_PROF_APU);
         nes_apu_frame(nes);
         NES_PROF_END(nes, NES_PROF_APU);
@@ -785,7 +787,8 @@ void nes_run(nes_t* nes){
             }
             nes_opcode(nes,scanline_ticks-nes->timing.line_split);
 #if (NES_ENABLE_SOUND==1)
-            if ((uint16_t)nes->scanline % nes->timing.apu_frame_divisor == (uint16_t)(nes->timing.apu_frame_divisor - 1u)) {
+            if (nes->scanline == next_apu_line) {
+                next_apu_line += apu_period;
                 NES_PROF_BEGIN(nes, NES_PROF_APU);
                 nes_apu_frame(nes);
                 NES_PROF_END(nes, NES_PROF_APU);
