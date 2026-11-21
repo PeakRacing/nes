@@ -691,6 +691,38 @@ int test_cpu_interrupts(void) {
     cpu_step(nes, NULL);
     TEST_EQ_U32(NMI_VECTOR_PC, nes->nes_cpu.PC);
 
+#if NES_ENABLE_SOUND
+    /* PLP restores I one instruction late on an APU-only IRQ. */
+    cpu_reset_ram(nes);
+    nes_test_cpu_prepare(nes, 0x200);
+    nes_write_apu_register(nes, 0x4017, 0);
+    for (unsigned i = 0; i < 4; ++i) nes_apu_frame(nes);
+    TEST_EQ_U32(1, nes_apu_irq_pending(nes));
+    nes->nes_cpu.SP = 0xFC;
+    nes->nes_cpu.cpu_ram[0x1FD] = P_U;
+    nes->nes_cpu.cpu_ram[0x200] = 0x28; /* PLP */
+    nes->nes_cpu.cpu_ram[0x201] = 0xEA;
+    cpu_step(nes, NULL);
+    TEST_EQ_U32(0x0201, nes->nes_cpu.PC);
+    cpu_step(nes, NULL);
+    TEST_EQ_U32(NMI_VECTOR_PC, nes->nes_cpu.PC);
+
+    /* An instruction can acknowledge the frame IRQ before its boundary poll.
+     * A simultaneously asserted mapper IRQ still reaches the CPU. */
+    for (unsigned mapper_irq = 0; mapper_irq <= 1; ++mapper_irq) {
+        nes_test_cpu_prepare(nes, 0x200);
+        nes_write_apu_register(nes, 0x4017, 0);
+        for (unsigned i = 0; i < 4; ++i) nes_apu_frame(nes);
+        nes->nes_cpu.I = 0;
+        nes->nes_cpu.irq_pending = (uint8_t)mapper_irq;
+        nes->nes_cpu.cpu_ram[0x200] = 0xAD; /* LDA $4015 */
+        nes->nes_cpu.cpu_ram[0x201] = 0x15;
+        nes->nes_cpu.cpu_ram[0x202] = 0x40;
+        cpu_step(nes, NULL);
+        TEST_EQ_U32(0, nes_apu_irq_pending(nes));
+        TEST_EQ_U32(mapper_irq ? NMI_VECTOR_PC : 0x0203, nes->nes_cpu.PC);
+    }
+#endif
     test_fixture_free(&f);
     return TEST_PASS;
 }

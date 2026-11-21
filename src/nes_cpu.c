@@ -1933,7 +1933,7 @@ void nes_opcode(nes_t* nes,uint16_t ticks){
         // (e.g., read $4015 for APU, write $E000 for MMC3).
         // The APU keeps its own line: acknowledging one source must not hide the other.
 #if (NES_ENABLE_SOUND == 1)
-        if (prev_I == 0 && (nes->nes_cpu.irq_pending || nes_apu_irq_pending(nes))) {
+        if (prev_I == 0 && (nes->nes_cpu.irq_pending || nes->nes_apu.irq_line)) {
 #else
         if (prev_I == 0 && nes->nes_cpu.irq_pending) {
 #endif
