@@ -22,3 +22,10 @@ add_executable(${PROJECT_NAME} ${SRCS})
 target_link_libraries(${PROJECT_NAME}
         PRIVATE SDL2::SDL2
 )
+
+add_executable(nes-perf EXCLUDE_FROM_ALL ${SRCS})
+target_compile_definitions(nes-perf PRIVATE NES_SDL_PERF=1)
+if(MSVC)
+    target_compile_options(nes-perf PRIVATE /utf-8)
+endif()
+target_link_libraries(nes-perf PRIVATE SDL2::SDL2)

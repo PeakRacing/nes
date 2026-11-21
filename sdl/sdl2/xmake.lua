@@ -51,6 +51,13 @@ target("nes", function ()
     nes_sources()
 end)
 
+target("nes-perf", function ()
+    set_kind("binary")
+    set_default(false)
+    nes_sources()
+    add_defines("NES_SDL_PERF=1")
+end)
+
 -- Same emulator with the macro isolated test hooks enabled, used by the automated save-state
 -- checks: it honours NES_TEST_SAVE_AT / NES_TEST_LOAD_AT / NES_TEST_EXIT_AT / NES_TEST_HASHLOG
 -- so the F5/F8 code paths can be driven without synthetic keystrokes.  The production "nes"

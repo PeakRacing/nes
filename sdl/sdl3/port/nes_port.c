@@ -21,6 +21,9 @@
 #include "nes.h"
 
 #include <SDL3/SDL.h>
+#if NES_SDL_PERF
+#include "../../nes_perf.h"
+#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -329,12 +332,22 @@ static void sdl_event(nes_t *nes) {
 #define SDL_AUDIO_NUM_CHANNELS          (1)
 static SDL_AudioStream* nes_audio_stream = NULL;
 
+#if NES_SDL_PERF
+static void SDLCALL sdl_perf_audio(void* userdata, SDL_AudioStream* stream, int additional, int total) {
+    (void)userdata; (void)stream; (void)total;
+    if (additional > 0 && PERF_GET(&perf_audio_started)) PERF_ADD(&perf_underruns, 1);
+}
+#endif
+
 int nes_sound_output(uint8_t *buffer, size_t len){
     if (!nes_audio_stream){
         return -1;
     }
 
     const int max_queue_bytes = NES_APU_SAMPLE_PER_SYNC * 4;
+#if NES_SDL_PERF
+    const uint64_t begin = SDL_GetPerformanceCounter();
+#endif
     if (SDL_GetAudioStreamQueued(nes_audio_stream) > max_queue_bytes){
         if (!SDL_ClearAudioStream(nes_audio_stream)){
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Couldn't clear audio stream: %s\n", SDL_GetError());
@@ -345,6 +358,10 @@ int nes_sound_output(uint8_t *buffer, size_t len){
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Couldn't queue audio: %s\n", SDL_GetError());
         return -1;
     }
+#if NES_SDL_PERF
+    PERF_SET(&perf_audio_started, 1);
+    perf_output_ticks += SDL_GetPerformanceCounter() - begin;
+#endif
     return 0;
 }
 #endif
@@ -359,6 +376,9 @@ int nes_initex(nes_t *nes){
         SDL_Log("Can not init video, %s", SDL_GetError());
         return -1;
     }
+#if NES_SDL_PERF
+    if (sdl_perf_open() != 0) return -1;
+#endif
     if (!SDL_CreateWindowAndRenderer(NES_NAME,NES_WIDTH * 2, NES_HEIGHT * 2,      // 二倍分辨率
                                     SDL_WINDOW_HIGH_PIXEL_DENSITY,
                                     &window,&renderer)) {
@@ -388,19 +408,35 @@ int nes_initex(nes_t *nes){
         .format = SDL_AUDIO_U8,
         .channels = SDL_AUDIO_NUM_CHANNELS,
     };
+#if NES_SDL_PERF
+    nes_audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl_perf_audio, nes);
+#else
     nes_audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, nes);
+#endif
     if (!nes_audio_stream) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Couldn't open audio: %s\n", SDL_GetError());
     }
     if (nes_audio_stream && !SDL_ResumeAudioStreamDevice(nes_audio_stream)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Couldn't resume audio: %s\n", SDL_GetError());
+#if NES_SDL_PERF
+        return -1;
+#endif
     }
+#endif
+#if NES_SDL_PERF
+    perf_ready = 1;
+#if NES_ENABLE_SOUND
+    perf_ready = nes_audio_stream != NULL;
+#endif
 #endif
     return 0;
 }
 
 int nes_deinitex(nes_t *nes){
     (void)nes;
+#if NES_SDL_PERF
+    sdl_perf_close();
+#endif
 #if (NES_ENABLE_SOUND == 1)
     if (nes_audio_stream) {
         SDL_DestroyAudioStream(nes_audio_stream);
@@ -423,11 +459,20 @@ int nes_draw(int x1, int y1, int x2, int y2, nes_color_t* color_data){
     rect.y = y1;
     rect.w = x2 - x1 + 1;
     rect.h = y2 - y1 + 1;
+#if NES_SDL_PERF
+    const uint64_t begin = SDL_GetPerformanceCounter();
+#endif
     SDL_UpdateTexture(framebuffer, &rect, color_data, rect.w * 4);
+#if NES_SDL_PERF
+    perf_output_ticks += SDL_GetPerformanceCounter() - begin;
+#endif
     return 0;
 }
 
 void nes_frame(nes_t* nes){
+#if NES_SDL_PERF
+    const uint64_t entry = SDL_GetPerformanceCounter();
+#endif
 #if (NES_USE_FS == 1)
     if (sdl_title_until != 0u && SDL_GetTicks() > sdl_title_until) {
         sdl_title_until = 0;
@@ -445,7 +490,13 @@ void nes_frame(nes_t* nes){
 
     SDL_RenderTexture(renderer, framebuffer, NULL, NULL);
     SDL_RenderPresent(renderer);
+#if NES_SDL_PERF
+    const uint64_t present = SDL_GetPerformanceCounter();
+#endif
     sdl_event(nes);
+#if NES_SDL_PERF
+    const uint64_t after_events = SDL_GetPerformanceCounter();
+#endif
 
     nes_next_frame_tick += frame_ticks;
     uint64_t now = SDL_GetPerformanceCounter();
@@ -458,6 +509,9 @@ void nes_frame(nes_t* nes){
         // If we are far behind, resync to avoid long-term drift.
         nes_next_frame_tick = now;
     }
+#if NES_SDL_PERF
+    sdl_perf_finish_frame(nes, entry, present, after_events);
+#endif
 }
 
 

@@ -31,7 +31,7 @@ end
 add_requires("libsdl3")
 add_packages("libsdl3")
 
-target("nes", function ()
+local function nes_sources()
     set_kind("binary")
 
     local nes_dir = "../.."
@@ -43,4 +43,11 @@ target("nes", function ()
     
     add_files("main.c")
     
+end
+
+target("nes", nes_sources)
+target("nes-perf", function ()
+    nes_sources()
+    set_default(false)
+    add_defines("NES_SDL_PERF=1")
 end)

@@ -15,6 +15,9 @@
  */
 
 #include "nes.h"
+#if NES_SDL_PERF
+int nes_sdl_perf_run(nes_t* nes);
+#endif
 
 
 int main(int argc, char** argv){
@@ -29,10 +32,14 @@ int main(int argc, char** argv){
                 NES_LOG_ERROR("nes load file fail\n");
                 goto error;
             }
+#if NES_SDL_PERF
+            ret = nes_sdl_perf_run(nes);
+#else
             nes_run(nes);
+#endif
             nes_unload_file(nes);
             nes_deinit(nes);
-            return 0;
+            return ret;
         }else{
             NES_LOG_ERROR("Please enter xxx.nes\n");
             goto error;

@@ -15,6 +15,9 @@
  */
 
 #include "nes.h"
+#if NES_SDL_PERF
+int nes_sdl_perf_run(nes_t* nes);
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -454,10 +457,14 @@ static int run_rom_file(const char *nes_file_path){
         return -1;
     }
 
+#if NES_SDL_PERF
+    ret = nes_sdl_perf_run(nes);
+#else
     nes_run(nes);
+#endif
     nes_unload_file(nes);
     nes_deinit(nes);
-    return 0;
+    return ret;
 }
 
 int main(int argc, char** argv){
