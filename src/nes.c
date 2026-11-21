@@ -460,6 +460,18 @@ typedef struct {
     sprite_line_entry_t sprite[8];
 } sprite_line_t;
 
+#if (NES_FRAME_SKIP != 0)
+static inline int nes_skipped_line_needs_background(const nes_t* nes, const sprite_line_t* line) {
+    /* Tile fetches can switch banks (MMC2/MMC4), and MMC5 can select a
+     * different background source. Preserve the full fetch walk on those boards. */
+    if (nes->nes_mapper.mapper_ppu || nes->nes_mapper.mapper_render_screen ||
+        nes->nes_mapper.mapper_exram) return 1;
+    /* Evaluation visits OAM in order, so sprite 0 can only be the first entry. */
+    return nes->nes_ppu.MASK_s && !nes->nes_ppu.STATUS_S && line->sprite_numbers &&
+           line->sprite[0].sprite_id == 0 && (line->sprite[0].bit0 | line->sprite[0].bit1);
+}
+#endif
+
 static void nes_prepare_sprite_line(nes_t* nes,uint16_t scanline,sprite_line_t* sprite_line){
     const sprite_info_t* sprite_info_arr = nes->nes_ppu.sprite_info;
     uint8_t** pattern_table = nes->nes_ppu.pattern_table;
@@ -710,9 +722,7 @@ void nes_run(nes_t* nes){
 #endif
                 }
 #if (NES_FRAME_SKIP != 0)
-                else {
-                    /* Sprite 0 hit has to see this frame's background, so a skipped
-                     * frame still refreshes the opacity map (no pixels, no palettes). */
+                else if (nes_skipped_line_needs_background(nes, &sprite_line)) {
                     nes_render_background_opacity_line(nes);
                 }
 #endif

@@ -16,7 +16,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $root
 try {
     $target = if ($Stream) { "nes-tests-stream" } else { "nes-tests" }
-    if ($FrameSkip) { $target = "nes-tests-frameskip" }
+    if ($FrameSkip) { $target += "-frameskip" }
     $exe = "out/bin/$target.exe"
     xmake f -m debug -y | Out-Null
     xmake build $target

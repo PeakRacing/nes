@@ -442,8 +442,22 @@ int test_ppu_timing_regions(void) {
  * called once per visible scanline, right after the sprite pass. */
 #if (NES_FRAME_SKIP != 0)
 static uint8_t ppu_hit_probe_seen;
+static unsigned ppu_probe_lines, ppu_probe_overflow, ppu_probe_fetches, ppu_probe_opacity;
+static unsigned ppu_render_events, ppu_render_order_errors;
 static void ppu_hit_probe(nes_t* nes) {
+    ppu_probe_lines++;
+    if (nes->nes_ppu.STATUS_O) ppu_probe_overflow = 1;
+    if (nes->nes_ppu.bg_opaque[8]) ppu_probe_opacity++;
     if (nes->nes_ppu.STATUS_S) ppu_hit_probe_seen = 1;
+}
+static void ppu_fetch_probe(nes_t* nes, uint16_t address) {
+    (void)nes; (void)address;
+    ppu_probe_fetches++;
+}
+static void ppu_render_probe(nes_t* nes, uint8_t background) {
+    (void)nes;
+    if (background != (ppu_render_events % 2u == 0u)) ppu_render_order_errors++;
+    ppu_render_events++;
 }
 #endif
 int test_ppu_sprite0_frameskip(void) {
@@ -472,6 +486,53 @@ int test_ppu_sprite0_frameskip(void) {
         TEST_CHECK(nes_test_run_frames(nes, 1) == NES_OK);
         TEST_EQ_U32(opaque, ppu_hit_probe_seen);
     }
+    /* Nine sprites on line 1 must still set overflow even when none can hit. */
+    for (int i = 1; i < 9; ++i) nes->nes_ppu.oam_data[4 * i] = 0;
+    static const struct { uint8_t x, bg_left, sprite_left, bits, hit; } cases[] = {
+        {0, 0, 1, 0xff, 0}, {0, 1, 0, 0xff, 0}, {0, 1, 1, 0xff, 1},
+        {255, 1, 1, 0xff, 0}, {254, 1, 1, 0xff, 1}, {8, 1, 1, 0, 0}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        nes->nes_ppu.oam_data[3] = cases[i].x;
+        nes->nes_ppu.MASK_m = cases[i].bg_left;
+        nes->nes_ppu.MASK_M = cases[i].sprite_left;
+        nes_memset(nes->nes_rom.chr_rom, cases[i].bits, 16);
+        nes->nes_frame_skip_count = 1;
+        ppu_hit_probe_seen = ppu_probe_overflow = ppu_probe_lines = 0;
+        TEST_CHECK(nes_test_run_frames(nes, 1) == NES_OK);
+        TEST_EQ_U32(cases[i].hit, ppu_hit_probe_seen);
+        TEST_EQ_U32(1, ppu_probe_overflow);
+        TEST_EQ_U32(NES_HEIGHT, ppu_probe_lines);
+    }
+    /* Each mapper hook alone requires the background walk without sprite 0.
+     * Count real background fetches and check per-line render callback order. */
+    uint8_t exram[1024] = {0};
+    nes_memset(nes->nes_ppu.oam_data, 0xf8, NES_PPU_OAM_SIZE);
+    for (int hook = 0; hook < 3; ++hook) {
+        unsigned drawn_fetches = 0;
+        nes->nes_mapper.mapper_ppu = hook == 0 ? ppu_fetch_probe : NULL;
+        nes->nes_mapper.mapper_ppu_tile_min = nes->nes_mapper.mapper_ppu_tile_max = 1;
+        nes->nes_mapper.mapper_render_screen = hook == 1 ? ppu_render_probe : NULL;
+        nes->nes_mapper.mapper_exram = hook == 2 ? exram : NULL;
+        for (int skip = 0; skip <= 1; ++skip) {
+            nes->nes_frame_skip_count = (uint8_t)skip;
+            nes->nes_ppu.v_reg = nes->nes_ppu.t_reg = 0;
+            nes_memset(nes->nes_ppu.bg_opaque, 0, sizeof(nes->nes_ppu.bg_opaque));
+            ppu_probe_fetches = ppu_probe_opacity = ppu_render_events = ppu_render_order_errors = 0;
+            TEST_CHECK(nes_test_run_frames(nes, 1) == NES_OK);
+            TEST_EQ_U32(NES_HEIGHT, ppu_probe_opacity);
+            if (hook == 0) {
+                TEST_CHECK(ppu_probe_fetches >= 32u * NES_HEIGHT);
+                if (skip) { TEST_EQ_U32(drawn_fetches, ppu_probe_fetches); }
+                else drawn_fetches = ppu_probe_fetches;
+            }
+            if (hook == 1) {
+                TEST_EQ_U32(2u * NES_HEIGHT, ppu_render_events);
+                TEST_EQ_U32(0, ppu_render_order_errors);
+            }
+        }
+    }
+    nes->nes_mapper.mapper_exram = NULL;
     test_fixture_free(&f);
     return TEST_PASS;
 #endif
