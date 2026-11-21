@@ -79,6 +79,8 @@ typedef enum {
     NES_PROF_SPRITE,        /* sprite evaluation + sprite scanline render      */
     NES_PROF_APU,           /* APU frame step (length/envelope + 1/4 samples)  */
     NES_PROF_DRAW,          /* nes_draw() frame flush to the platform          */
+    NES_PROF_PRG_READ,      /* seek + read on a PRG cache miss, including errors */
+    NES_PROF_CHR_READ,      /* seek + read on a CHR cache miss                  */
     NES_PROF_COUNT
 } nes_test_profile_region_t;
 

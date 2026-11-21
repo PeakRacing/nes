@@ -1,39 +1,35 @@
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$Rom,
-    [int]$Frames = 300,
-    [ValidateSet(0, 1)]
-    [int]$Regions = 1,
+    [Parameter(Mandatory)][string]$Rom,
+    [ValidateRange(1, 2147483647)][int]$Frames = 300,
+    [ValidateSet(0, 1)][int]$Regions = 1,
     [switch]$Hash,
-    [ValidateSet('Ref', 'Mcu', 'McuCache')]
-    [string]$Only
+    [switch]$Timing,
+    [string]$Trace,
+    [ValidateSet('Ref', 'Resident', 'Mcu', 'McuPrg', 'McuChr', 'McuCache',
+                 'Mcu565Full', 'Mcu8888Half', 'Mcu8888Full')][string]$Only
 )
-
 $ErrorActionPreference = 'Stop'
-$xmake = 'D:\Program Files\xmake\xmake.exe'
-Set-Location $PSScriptRoot
-
-& $xmake f -m release -y | Out-Null
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-foreach ($target in @('nes-bench-ref', 'nes-bench-mcu', 'nes-bench-mcu-cache')) {
-    & $xmake build $target | Out-Null
+$profiles = @{
+    Ref = 'ref'; Resident = 'resident'; Mcu = 'mcu'; McuPrg = 'mcu-prg'
+    McuChr = 'mcu-chr'; McuCache = 'mcu-cache'; Mcu565Full = 'mcu-565-full'
+    Mcu8888Half = 'mcu-8888-half'; Mcu8888Full = 'mcu-8888-full'
+}
+if ($Trace -and !$Only) { throw 'Select one profile with -Only when writing a frame trace.' }
+if (Test-Path -LiteralPath $Rom) { $Rom = (Resolve-Path -LiteralPath $Rom).Path }
+if ($Trace) { $Trace = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Trace) }
+Push-Location $PSScriptRoot
+try {
+    xmake f -m release -y | Out-Null
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
-function Invoke-Benchmark([string]$Target) {
-    $arguments = @($Rom, '--frames', "$Frames", '--regions', "$Regions")
-    if ($Hash) { $arguments += @('--hash', '1') }
-    & (Join-Path $PSScriptRoot "out/bin/$Target.exe") @arguments
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
-if ($Only -eq 'McuCache') {
-    Invoke-Benchmark 'nes-bench-mcu-cache'
-} elseif ($Only -eq 'Ref') {
-    Invoke-Benchmark 'nes-bench-ref'
-} elseif ($Only -eq 'Mcu') {
-    Invoke-Benchmark 'nes-bench-mcu'
-} else {
-    Invoke-Benchmark 'nes-bench-ref'
-    Invoke-Benchmark 'nes-bench-mcu'
-}
+    foreach ($name in $(if ($Only) { $Only } else { 'Ref', 'Mcu' })) {
+        $target = 'nes-bench-' + $profiles[$name]
+        if ($Timing) { $target += '-time'; $Regions = 0 }
+        xmake build $target | Out-Host
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $arguments = @($Rom, '--frames', $Frames, '--regions', $Regions)
+        if ($Hash) { $arguments += '--hash', '1' }
+        if ($Trace) { $arguments += '--trace', $Trace }
+        & (Join-Path $PSScriptRoot "out/bin/$target") @arguments
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+} finally { Pop-Location }

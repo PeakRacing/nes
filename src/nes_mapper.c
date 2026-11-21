@@ -585,6 +585,21 @@ static inline void nes_stream_record_error(nes_rom_info_t* rom, int error) {
     if (rom->stream_error == NES_STREAM_OK) rom->stream_error = (int16_t)error;
 }
 
+static inline int nes_stream_read_bank(nes_t* nes, long offset, uint8_t* buf, size_t size) {
+    FILE* file = nes->nes_rom.rom_file;
+    int result = NES_STREAM_OK;
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
+    const int region = size == 8192u ? NES_PROF_PRG_READ : NES_PROF_CHR_READ;
+    nes_test_profile_region_begin(nes, region);
+#endif
+    if (nes_fseek(file, offset, SEEK_SET) != 0) result = NES_STREAM_ERR_SEEK;
+    else if (nes_fread(buf, size, 1, file) != 1u) result = NES_STREAM_ERR_READ;
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
+    nes_test_profile_region_end(nes, region);
+#endif
+    return result;
+}
+
 static inline uint8_t* nes_prg_cache_get(nes_t* nes, uint16_t src, uint8_t** fallback) {
     nes_rom_info_t* rom = &nes->nes_rom;
     *fallback = NULL;
@@ -597,14 +612,14 @@ static inline uint8_t* nes_prg_cache_get(nes_t* nes, uint16_t src, uint8_t** fal
     /* Search for cache hit */
     for (int i = 0; i < NES_PRG_CACHE_SLOTS; i++) {
         if (rom->prg_cache[i].tag == src) {
-#if defined(NES_TEST_MODE) && (NES_TEST_MODE == 1)
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
             nes_test_profile_stream(nes, 0, 1);
 #endif
             rom->prg_cache[i].last_used = tick;
             return rom->prg_rom + (uint32_t)8192 * i;
         }
     }
-#if defined(NES_TEST_MODE) && (NES_TEST_MODE == 1)
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
     nes_test_profile_stream(nes, 0, 0);
 #endif
     /* Cache miss — find LRU entry not currently active */
@@ -624,20 +639,13 @@ static inline uint8_t* nes_prg_cache_get(nes_t* nes, uint16_t src, uint8_t** fal
     }
     if (lru_idx < 0) lru_idx = 0; /* fallback */
     uint8_t* buf = rom->prg_rom + (uint32_t)8192 * lru_idx;
-    if (nes_fseek(rom->rom_file, rom->prg_data_offset + (long)8192 * src, SEEK_SET) != 0) {
+    const int result = nes_stream_read_bank(nes, rom->prg_data_offset + (long)8192 * src, buf, 8192);
+    if (result != NES_STREAM_OK) {
         nes_memset(buf, 0, 8192);
         /* A failed read may have replaced an evicted bank.  Leave this slot
          * empty rather than letting its old tag hit the cleared buffer. */
         rom->prg_cache[lru_idx].tag = 0xFFFFu;
-        nes_stream_record_error(rom, NES_STREAM_ERR_SEEK);
-        *fallback = buf;
-        return NULL;
-    }
-    if (nes_fread(buf, 8192, 1, rom->rom_file) != 1u) {
-        nes_memset(buf, 0, 8192);
-        /* Do not associate the failed source page with this slot. */
-        rom->prg_cache[lru_idx].tag = 0xFFFFu;
-        nes_stream_record_error(rom, NES_STREAM_ERR_READ);
+        nes_stream_record_error(rom, result);
         *fallback = buf;
         return NULL;
     }
@@ -657,14 +665,14 @@ static inline uint8_t* nes_chr_cache_get(nes_t* nes, uint16_t src, uint8_t** fal
     /* Search for cache hit */
     for (int i = 0; i < NES_CHR_CACHE_SLOTS; i++) {
         if (rom->chr_cache[i].tag == src) {
-#if defined(NES_TEST_MODE) && (NES_TEST_MODE == 1)
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
             nes_test_profile_stream(nes, 1, 1);
 #endif
             rom->chr_cache[i].last_used = tick;
             return rom->chr_rom + (uint32_t)1024 * i;
         }
     }
-#if defined(NES_TEST_MODE) && (NES_TEST_MODE == 1)
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
     nes_test_profile_stream(nes, 1, 0);
 #endif
     /* Cache miss — find LRU entry not currently active */
@@ -684,20 +692,13 @@ static inline uint8_t* nes_chr_cache_get(nes_t* nes, uint16_t src, uint8_t** fal
     }
     if (lru_idx < 0) lru_idx = 0; /* fallback */
     uint8_t* buf = rom->chr_rom + (uint32_t)1024 * lru_idx;
-    if (nes_fseek(rom->rom_file, rom->chr_data_offset + (long)1024 * src, SEEK_SET) != 0) {
+    const int result = nes_stream_read_bank(nes, rom->chr_data_offset + (long)1024 * src, buf, 1024);
+    if (result != NES_STREAM_OK) {
         nes_memset(buf, 0, 1024);
         /* A failed read may have replaced an evicted bank.  Leave this slot
          * empty rather than letting its old tag hit the cleared buffer. */
         rom->chr_cache[lru_idx].tag = 0xFFFFu;
-        nes_stream_record_error(rom, NES_STREAM_ERR_SEEK);
-        *fallback = buf;
-        return NULL;
-    }
-    if (nes_fread(buf, 1024, 1, rom->rom_file) != 1u) {
-        nes_memset(buf, 0, 1024);
-        /* Do not associate the failed source page with this slot. */
-        rom->chr_cache[lru_idx].tag = 0xFFFFu;
-        nes_stream_record_error(rom, NES_STREAM_ERR_READ);
+        nes_stream_record_error(rom, result);
         *fallback = buf;
         return NULL;
     }
