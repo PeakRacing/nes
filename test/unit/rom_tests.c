@@ -200,6 +200,7 @@ int test_stream_short_read(void) {
     uint8_t* rom;
     char full_path[600];
     char short_path[600];
+    char short_chr_path[600];
     FILE* out;
     nes_t* nes;
     const size_t prg_before_missing = 16u + (size_t)3u * PRG_ROM_UNIT_SIZE;
@@ -214,6 +215,7 @@ int test_stream_short_read(void) {
 
     test_path(full_path, sizeof(full_path), "test/out/stream_short_read_full.nes");
     test_path(short_path, sizeof(short_path), "test/out/stream_short_read_truncated.nes");
+    test_path(short_chr_path, sizeof(short_chr_path), "test/out/stream_short_chr.nes");
     out = fopen(full_path, "wb");
     TEST_CHECK(out != NULL);
     TEST_CHECK(fwrite(rom, 1, size, out) == size);
@@ -224,6 +226,12 @@ int test_stream_short_read(void) {
     out = fopen(short_path, "wb");
     TEST_CHECK(out != NULL);
     TEST_CHECK(fwrite(rom, 1, prg_before_missing, out) == prg_before_missing);
+    fclose(out);
+    /* Keep a nonzero prefix of the last CHR page to exercise a partial read. */
+    memset(rom + size - 1024u, 0xA5, 1024u);
+    out = fopen(short_chr_path, "wb");
+    TEST_CHECK(out != NULL);
+    TEST_CHECK(fwrite(rom, 1, size - 512u, out) == size - 512u);
     fclose(out);
     test_free_rom(rom);
 
@@ -242,6 +250,17 @@ int test_stream_short_read(void) {
 
     nes = nes_init();
     TEST_CHECK(nes != NULL);
+    TEST_EQ_I32(NES_OK, nes_load_file(nes, short_chr_path));
+    TEST_EQ_I32(NES_STREAM_ERR_READ, nes_rom_stream_error(nes));
+    TEST_EQ_I32(NES_STREAM_ERR_READ, nes_load_chrrom_1k(nes, 7, 7));
+    for (int i = 0; i < NES_CHR_CACHE_SLOTS; ++i) TEST_CHECK(nes->nes_rom.chr_cache[i].tag != 7u);
+    TEST_CHECK(nes->nes_ppu.pattern_table[7] != NULL);
+    TEST_EQ_U32(0u, nes->nes_ppu.pattern_table[7][0]); /* discard the 0xA5 prefix */
+    nes_unload_file(nes);
+    nes_deinit(nes);
+
+    nes = nes_init();
+    TEST_CHECK(nes != NULL);
     TEST_EQ_I32(NES_OK, nes_load_file(nes, full_path));
     TEST_EQ_I32(NES_STREAM_OK, nes_rom_stream_error(nes));
     TEST_CHECK(nes_test_bank_check(nes) == NES_OK);
@@ -255,6 +274,7 @@ int test_stream_short_read(void) {
     nes_deinit(nes);
     remove(full_path);
     remove(short_path);
+    remove(short_chr_path);
     return TEST_PASS;
 #else
     TEST_SKIP_MSG("built without NES_ROM_STREAM=1");

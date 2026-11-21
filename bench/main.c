@@ -31,6 +31,8 @@ static uint64_t bench_draw_checksum = BENCH_FNV_OFFSET;
 static uint64_t bench_sound_checksum = BENCH_FNV_OFFSET;
 static int bench_full_hash;
 static FILE* bench_trace;
+static FILE* bench_pcm;
+static int bench_pcm_error;
 static uint64_t* bench_frame_times;
 static uint64_t bench_frame_start, bench_total_us, bench_max_us;
 static uint32_t bench_frame_limit, bench_frames, bench_worst_frame, bench_over_budget;
@@ -108,6 +110,7 @@ int nes_draw(int x1, int y1, int x2, int y2, nes_color_t* color_data) {
 
 int nes_sound_output(uint8_t* buffer, size_t len) {
     bench_hash_sample(&bench_sound_checksum, buffer, len);
+    if (bench_pcm && fwrite(buffer, 1, len, bench_pcm) != len) bench_pcm_error = 1;
     return 0;
 }
 
@@ -177,7 +180,7 @@ uint64_t nes_test_time_us(void) { return bench_clock_us(); }
 /* ------------------------------------------------------------------------- */
 
 static void bench_usage(const char* program) {
-    fprintf(stderr, "usage,%s <rom.nes> [--frames N] [--regions 0|1] [--hash 0|1] [--trace FILE]\n", program);
+    fprintf(stderr, "usage,%s <rom.nes> [--frames N] [--regions 0|1] [--hash 0|1] [--trace FILE] [--pcm FILE]\n", program);
 }
 
 static int bench_parse_u32(const char* text, uint32_t* value) {
@@ -228,7 +231,7 @@ static void bench_report(const nes_t* nes, int hash_enabled) {
     chr_bytes = (uint64_t)NES_CHR_CACHE_SLOTS * 1024u;
 #else
     prg_bytes = (uint64_t)nes->nes_rom.prg_rom_size * PRG_ROM_UNIT_SIZE;
-    chr_bytes = (uint64_t)nes->nes_rom.chr_rom_size * CHR_ROM_UNIT_SIZE;
+    chr_bytes = (uint64_t)(nes->nes_rom.chr_rom_size ? nes->nes_rom.chr_rom_size : 1u) * CHR_ROM_UNIT_SIZE;
 #endif
     /* nes_draw_data is embedded in nes_t; do not count it twice. */
     total_bytes = (uint64_t)sizeof(nes_t) + prg_bytes + chr_bytes;
@@ -276,6 +279,7 @@ int main(int argc, char** argv) {
     uint32_t regions = NES_TEST_PROFILE;
     uint32_t hash_enabled = 0u;
     const char* trace_path = NULL;
+    const char* pcm_path = NULL;
     nes_t* nes;
 
     if (argc < 2) {
@@ -287,6 +291,10 @@ int main(int argc, char** argv) {
         uint32_t value;
         if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
+            continue;
+        }
+        if (strcmp(argv[i], "--pcm") == 0 && i + 1 < argc) {
+            pcm_path = argv[++i];
             continue;
         }
         if ((strcmp(argv[i], "--frames") == 0 || strcmp(argv[i], "--regions") == 0 ||
@@ -337,8 +345,10 @@ int main(int argc, char** argv) {
     if (trace_path) hash_enabled = 1;
     bench_full_hash = (int)hash_enabled;
     bench_frame_times = calloc(frames, sizeof(*bench_frame_times));
-    if (!bench_frame_times || (trace_path && !(bench_trace = fopen(trace_path, "w")))) {
+    if (!bench_frame_times || (trace_path && !(bench_trace = fopen(trace_path, "w"))) ||
+        (pcm_path && !(bench_pcm = fopen(pcm_path, "wb")))) {
         fprintf(stderr, "error,stage=prepare_frame_report\n");
+        if (bench_trace) fclose(bench_trace);
         free(bench_frame_times);
         nes_unload_file(nes);
         nes_deinit(nes);
@@ -359,7 +369,14 @@ int main(int argc, char** argv) {
 #if NES_ROM_STREAM
     failed |= nes_rom_stream_error(nes) != NES_STREAM_OK;
 #endif
-    if (bench_trace && fclose(bench_trace) != 0) failed = 1;
+    if (bench_trace) {
+        failed |= ferror(bench_trace) != 0;
+        if (fclose(bench_trace) != 0) failed = 1;
+    }
+    if (bench_pcm) {
+        failed |= bench_pcm_error;
+        if (fclose(bench_pcm) != 0) failed = 1;
+    }
     if (failed) fprintf(stderr, "error,stage=run_or_trace\n");
     if (bench_frames) bench_report(nes, (int)hash_enabled);
     free(bench_frame_times);

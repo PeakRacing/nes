@@ -564,6 +564,15 @@ void* nes_mapper_register_alloc(nes_t* nes, uint16_t size) {
 
 #if (NES_ROM_STREAM == 1)
 
+/* Time the original seek/read pair, including failed attempts. */
+#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
+#define NES_READ_BEGIN(nes, region) nes_test_profile_region_begin((nes), (region))
+#define NES_READ_END(nes, region)   nes_test_profile_region_end((nes), (region))
+#else
+#define NES_READ_BEGIN(nes, region) ((void)0)
+#define NES_READ_END(nes, region)   ((void)0)
+#endif
+
 static inline uint16_t nes_prgrom_8k_wrap(nes_t* nes, uint16_t src) {
     const uint16_t total_8k = (uint16_t)(nes->nes_rom.prg_rom_size * 2u);
     if (total_8k == 0u) return 0u;
@@ -583,21 +592,6 @@ static inline uint16_t nes_cache_tick(nes_rom_info_t* rom) {
 
 static inline void nes_stream_record_error(nes_rom_info_t* rom, int error) {
     if (rom->stream_error == NES_STREAM_OK) rom->stream_error = (int16_t)error;
-}
-
-static inline int nes_stream_read_bank(nes_t* nes, long offset, uint8_t* buf, size_t size) {
-    FILE* file = nes->nes_rom.rom_file;
-    int result = NES_STREAM_OK;
-#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
-    const int region = size == 8192u ? NES_PROF_PRG_READ : NES_PROF_CHR_READ;
-    nes_test_profile_region_begin(nes, region);
-#endif
-    if (nes_fseek(file, offset, SEEK_SET) != 0) result = NES_STREAM_ERR_SEEK;
-    else if (nes_fread(buf, size, 1, file) != 1u) result = NES_STREAM_ERR_READ;
-#if defined(NES_TEST_PROFILE) && (NES_TEST_PROFILE == 1)
-    nes_test_profile_region_end(nes, region);
-#endif
-    return result;
 }
 
 static inline uint8_t* nes_prg_cache_get(nes_t* nes, uint16_t src, uint8_t** fallback) {
@@ -639,16 +633,27 @@ static inline uint8_t* nes_prg_cache_get(nes_t* nes, uint16_t src, uint8_t** fal
     }
     if (lru_idx < 0) lru_idx = 0; /* fallback */
     uint8_t* buf = rom->prg_rom + (uint32_t)8192 * lru_idx;
-    const int result = nes_stream_read_bank(nes, rom->prg_data_offset + (long)8192 * src, buf, 8192);
-    if (result != NES_STREAM_OK) {
+    NES_READ_BEGIN(nes, NES_PROF_PRG_READ);
+    if (nes_fseek(rom->rom_file, rom->prg_data_offset + (long)8192 * src, SEEK_SET) != 0) {
+        NES_READ_END(nes, NES_PROF_PRG_READ);
         nes_memset(buf, 0, 8192);
         /* A failed read may have replaced an evicted bank.  Leave this slot
          * empty rather than letting its old tag hit the cleared buffer. */
         rom->prg_cache[lru_idx].tag = 0xFFFFu;
-        nes_stream_record_error(rom, result);
+        nes_stream_record_error(rom, NES_STREAM_ERR_SEEK);
         *fallback = buf;
         return NULL;
     }
+    if (nes_fread(buf, 8192, 1, rom->rom_file) != 1u) {
+        NES_READ_END(nes, NES_PROF_PRG_READ);
+        nes_memset(buf, 0, 8192);
+        /* Do not associate the failed source page with this slot. */
+        rom->prg_cache[lru_idx].tag = 0xFFFFu;
+        nes_stream_record_error(rom, NES_STREAM_ERR_READ);
+        *fallback = buf;
+        return NULL;
+    }
+    NES_READ_END(nes, NES_PROF_PRG_READ);
     rom->prg_cache[lru_idx].tag = src;
     rom->prg_cache[lru_idx].last_used = tick;
     return buf;
@@ -692,16 +697,27 @@ static inline uint8_t* nes_chr_cache_get(nes_t* nes, uint16_t src, uint8_t** fal
     }
     if (lru_idx < 0) lru_idx = 0; /* fallback */
     uint8_t* buf = rom->chr_rom + (uint32_t)1024 * lru_idx;
-    const int result = nes_stream_read_bank(nes, rom->chr_data_offset + (long)1024 * src, buf, 1024);
-    if (result != NES_STREAM_OK) {
+    NES_READ_BEGIN(nes, NES_PROF_CHR_READ);
+    if (nes_fseek(rom->rom_file, rom->chr_data_offset + (long)1024 * src, SEEK_SET) != 0) {
+        NES_READ_END(nes, NES_PROF_CHR_READ);
         nes_memset(buf, 0, 1024);
         /* A failed read may have replaced an evicted bank.  Leave this slot
          * empty rather than letting its old tag hit the cleared buffer. */
         rom->chr_cache[lru_idx].tag = 0xFFFFu;
-        nes_stream_record_error(rom, result);
+        nes_stream_record_error(rom, NES_STREAM_ERR_SEEK);
         *fallback = buf;
         return NULL;
     }
+    if (nes_fread(buf, 1024, 1, rom->rom_file) != 1u) {
+        NES_READ_END(nes, NES_PROF_CHR_READ);
+        nes_memset(buf, 0, 1024);
+        /* Do not associate the failed source page with this slot. */
+        rom->chr_cache[lru_idx].tag = 0xFFFFu;
+        nes_stream_record_error(rom, NES_STREAM_ERR_READ);
+        *fallback = buf;
+        return NULL;
+    }
+    NES_READ_END(nes, NES_PROF_CHR_READ);
     rom->chr_cache[lru_idx].tag = src;
     rom->chr_cache[lru_idx].last_used = tick;
     return buf;
