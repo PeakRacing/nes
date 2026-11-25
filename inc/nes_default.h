@@ -72,6 +72,9 @@
 #endif
 
 #if (NES_ROM_STREAM == 1)
+#ifndef NES_ROM_STREAM_COMPAT
+#define NES_ROM_STREAM_COMPAT   (0)       /* apply ROM DB overrides and load direct-access boards in RAM */
+#endif
 #ifndef NES_PRG_CACHE_SLOTS
 #define NES_PRG_CACHE_SLOTS     (6)       /* number of 8KB PRG-ROM LRU cache slots (must > 4) */
 #endif

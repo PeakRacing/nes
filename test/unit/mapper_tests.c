@@ -1974,12 +1974,9 @@ int test_mapper51_bmc(void) {
     nes_test_cpu_write(nes, 0xC005, 0x05u);
     TEST_EQ_U32(20u, (uint32_t)(nes->nes_cpu.prg_banks[0] - prg) / 8192u);
     TEST_EQ_U32(30u, (uint32_t)(nes->nes_cpu.prg_banks[2] - prg) / 8192u);
-    /* In 16KB mode the $6000 window is PRG page 0x2F | (bank << 2) = 0x3F. */
-    /* Reading the $6000-$7FFF window only works when the whole PRG is resident: the streamed
-       build leaves that window empty on purpose (see nes_mapper51.c). */
-#if (NES_ROM_STREAM == 0)
+    /* The fixture has a resident image. In 16KB mode the $6000 window is
+       PRG page 0x2F | (bank << 2) = 0x3F. */
     TEST_EQ_U32((uint32_t)prg[0x3Fu * 8192u], nes_test_cpu_read(nes, 0x6000u));
-#endif
 
     /* $8000-$BFFF: bank only (mode keeps bit 0). */
     nes_test_cpu_write(nes, 0x8000, 0x08u);
@@ -1991,16 +1988,8 @@ int test_mapper51_bmc(void) {
     TEST_EQ_U32(35u, (uint32_t)(nes->nes_cpu.prg_banks[3] - prg) / 8192u);
 
     /* The $6000-$7FFF window shows PRG page 0x23 | (bank << 2) = 0x23 outright. */
-    /* Reading the $6000-$7FFF window only works when the whole PRG is resident: the streamed
-       build leaves that window empty on purpose (see nes_mapper51.c). */
-#if (NES_ROM_STREAM == 0)
     TEST_EQ_U32((uint32_t)prg[0x23u * 8192u], nes_test_cpu_read(nes, 0x6000u));
-#endif
-    /* Reading the $6000-$7FFF window only works when the whole PRG is resident: the streamed
-       build leaves that window empty on purpose (see nes_mapper51.c). */
-#if (NES_ROM_STREAM == 0)
     TEST_EQ_U32((uint32_t)prg[0x23u * 8192u + 0x1FFFu], nes_test_cpu_read(nes, 0x7FFFu));
-#endif
 
     test_fixture_free(&f);
     return TEST_PASS;
@@ -2040,6 +2029,13 @@ int test_mapper142_kaiser(void) {
     nes_test_cpu_write(nes, 0xE000u, 0x02u);
     nes_test_cpu_write(nes, 0xF000u, 0x07u);
     TEST_EQ_U32(7u, (uint32_t)(nes->nes_cpu.prg_banks[1] - prg) / 8192u);
+
+    /* Select PRG page 12 in the $6000 window of the resident fixture. */
+    nes_test_cpu_write(nes, 0xE000u, 0x04u);
+    nes_test_cpu_write(nes, 0xF000u, 0x0Cu);
+    nes_test_cpu_write(nes, 0xE000u, 0x05u);
+    nes_test_cpu_write(nes, 0xF000u, 0x04u);
+    TEST_EQ_U32((uint32_t)prg[12u * 8192u], nes_test_cpu_read(nes, 0x6000u));
 
     /* IRQ: reload = 4 ($8000 low nibble), $C000 bit 1 enables and reloads the counter.
        The counter fires when it reaches $FFFF, i.e. after 65531 clocks. */

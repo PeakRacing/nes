@@ -237,19 +237,11 @@ static int nes_rom_apply_trainer(nes_t* nes, void* nes_file, long trainer_offset
     return NES_OK;
 }
 
-static void nes_romdb_lookup(nes_t* nes) {
-    if (nes->nes_rom.prg_rom == NULL) return;
-    size_t prg_len = (size_t)PRG_ROM_UNIT_SIZE * nes->nes_rom.prg_rom_size;
-    size_t chr_len = (size_t)CHR_ROM_UNIT_SIZE * nes->nes_rom.chr_rom_size;
-    uint32_t c = 0xFFFFFFFFu;
-    c = nes_crc32_update(c, nes->nes_rom.prg_rom, prg_len);
-    if (chr_len > 0u && nes->nes_rom.chr_rom != NULL)
-        c = nes_crc32_update(c, nes->nes_rom.chr_rom, chr_len);
-    uint32_t crc = c ^ 0xFFFFFFFFu;
+static void nes_romdb_apply(nes_t* nes, uint32_t crc) {
     nes->nes_rom.rom_crc = crc;
     for (size_t i = 0; i < sizeof(romdb) / sizeof(romdb[0]); i++) {
         if (romdb[i].crc32 == crc) {
-        if (romdb[i].pal) { nes_timing_set_pal(nes); }
+            if (romdb[i].pal) { nes_timing_set_pal(nes); }
             NES_LOG_INFO("romdb: CRC32=%08X mapper %d->%d\n",
                          crc, nes->nes_rom.mapper_number, romdb[i].mapper);
             nes->nes_rom.mapper_number = romdb[i].mapper;
@@ -269,11 +261,103 @@ static void nes_romdb_lookup(nes_t* nes) {
     }
 }
 
+static void nes_romdb_lookup(nes_t* nes) {
+    if (nes->nes_rom.prg_rom == NULL) return;
+    size_t prg_len = (size_t)PRG_ROM_UNIT_SIZE * nes->nes_rom.prg_rom_size;
+    size_t chr_len = (size_t)CHR_ROM_UNIT_SIZE * nes->nes_rom.chr_rom_size;
+    uint32_t crc = nes_crc32_update(0xFFFFFFFFu, nes->nes_rom.prg_rom, prg_len);
+    if (chr_len > 0u && nes->nes_rom.chr_rom != NULL)
+        crc = nes_crc32_update(crc, nes->nes_rom.chr_rom, chr_len);
+    nes_romdb_apply(nes, crc ^ 0xFFFFFFFFu);
+}
+
 #if (NES_USE_FS == 1)
+
+#if (NES_ROM_STREAM != 1) || (NES_ROM_STREAM_COMPAT == 1)
+static int nes_rom_load_resident(nes_rom_info_t* rom, FILE* file) {
+    rom->prg_rom = (uint8_t*)nes_malloc(PRG_ROM_UNIT_SIZE * rom->prg_rom_size);
+    if (rom->prg_rom == NULL ||
+        nes_fread(rom->prg_rom, PRG_ROM_UNIT_SIZE, rom->prg_rom_size, file) != rom->prg_rom_size) {
+        return NES_ERROR;
+    }
+    rom->chr_rom = (uint8_t*)nes_malloc(CHR_ROM_UNIT_SIZE * (rom->chr_rom_size ? rom->chr_rom_size : 1));
+    if (rom->chr_rom == NULL ||
+        (rom->chr_rom_size != 0u &&
+         nes_fread(rom->chr_rom, CHR_ROM_UNIT_SIZE, rom->chr_rom_size, file) != rom->chr_rom_size)) {
+        return NES_ERROR;
+    }
+    return NES_OK;
+}
+#endif
+
+#if (NES_ROM_STREAM == 1)
+static int nes_rom_load_stream(nes_rom_info_t* rom, FILE* file, long data_offset) {
+    rom->prg_data_offset = data_offset;
+    rom->chr_data_offset = data_offset + (long)PRG_ROM_UNIT_SIZE * rom->prg_rom_size;
+    rom->prg_rom = (uint8_t*)nes_malloc(8192 * NES_PRG_CACHE_SLOTS);
+    if (rom->prg_rom == NULL) return NES_ERROR;
+    nes_memset(rom->prg_rom, 0, 8192 * NES_PRG_CACHE_SLOTS);
+    rom->chr_rom = (uint8_t*)nes_malloc(1024 * NES_CHR_CACHE_SLOTS);
+    if (rom->chr_rom == NULL) return NES_ERROR;
+    nes_memset(rom->chr_rom, 0, 1024 * NES_CHR_CACHE_SLOTS);
+    rom->cache_tick = 0;
+    for (int i = 0; i < NES_PRG_CACHE_SLOTS; i++) {
+        rom->prg_cache[i].tag = 0xFFFF;
+        rom->prg_cache[i].last_used = 0;
+    }
+    for (int i = 0; i < NES_CHR_CACHE_SLOTS; i++) {
+        rom->chr_cache[i].tag = 0xFFFF;
+        rom->chr_cache[i].last_used = 0;
+    }
+    rom->rom_file = file;
+    return NES_OK;
+}
+
+#if (NES_ROM_STREAM_COMPAT == 1)
+/* Scan only the cartridge payload, excluding the header, trainer and any trailing data. */
+static int nes_romdb_lookup_stream(nes_t* nes, FILE* file) {
+    uint8_t block[4096];
+    nes_rom_info_t* rom = &nes->nes_rom;
+    size_t left = (size_t)rom->prg_rom_size * PRG_ROM_UNIT_SIZE +
+                  (size_t)rom->chr_rom_size * CHR_ROM_UNIT_SIZE;
+    uint32_t crc = 0xFFFFFFFFu;
+    while (left != 0u) {
+        size_t count = left < sizeof(block) ? left : sizeof(block);
+        if (nes_fread(block, count, 1, file) != 1u) {
+            rom->stream_error = NES_STREAM_ERR_READ;
+            return NES_ERROR;
+        }
+        crc = nes_crc32_update(crc, block, count);
+        left -= count;
+    }
+    nes_romdb_apply(nes, crc ^ 0xFFFFFFFFu);
+    return NES_OK;
+}
+
+/* These boards address CHR-backed nametables or PRG at $6000 directly. */
+static int nes_rom_needs_resident(const nes_rom_info_t* rom) {
+    switch (rom->mapper_number) {
+    case 19:
+    case 68:
+        return rom->chr_rom_size != 0u;
+    case 51:
+    case 69:
+    case 142:
+        return 1;
+    default:
+        return 0;
+    }
+}
+#endif
+#endif
+
 int nes_load_file(nes_t* nes, const char* file_path ){
     nes_header_ines_t nes_header_info = {0};
 
-    void* nes_file = nes_fopen(file_path, "rb");
+#if (NES_ROM_STREAM == 1)
+    nes->nes_rom.stream_error = NES_STREAM_OK;
+#endif
+    FILE* nes_file = nes_fopen(file_path, "rb");
     if (nes_file == NULL){
         NES_LOG_ERROR("nes_load_file: failed to open file %s\n", file_path);
         goto error;
@@ -301,7 +385,12 @@ int nes_load_file(nes_t* nes, const char* file_path ){
         if (nes_header_info.trainer){
             /* The 512 trainer bytes are copied to $7000-$71FF later, once mapper_init() has made
              * sure the $6000-$7FFF window exists (see nes_rom_apply_trainer). */
-            nes_fseek(nes_file, TRAINER_SIZE, SEEK_CUR);
+            if (nes_fseek(nes_file, TRAINER_SIZE, SEEK_CUR) != 0) {
+#if (NES_ROM_STREAM == 1)
+                nes->nes_rom.stream_error = NES_STREAM_ERR_SEEK;
+#endif
+                goto error;
+            }
         }
         if (nes_header_info.identifier==2){ //NES 2.0
             nes_header_nes2_t* nes2_header_info = (nes_header_nes2_t*)&nes_header_info;
@@ -323,52 +412,26 @@ int nes_load_file(nes_t* nes, const char* file_path ){
         nes->nes_rom.mirroring_type = nes_header_info.mirroring;
         nes->nes_rom.four_screen = nes_header_info.four_screen;
         nes->nes_rom.save_ram = nes_header_info.save;
+        if (nes->nes_rom.prg_rom_size == 0u) goto error;
 #if (NES_ROM_STREAM == 1)
-        /* Stream mode: only allocate LRU cache buffers, keep file open */
-        nes->nes_rom.prg_data_offset = (long)sizeof(nes_header_info) + (nes_header_info.trainer ? TRAINER_SIZE : 0);
-        nes->nes_rom.chr_data_offset = nes->nes_rom.prg_data_offset + (long)PRG_ROM_UNIT_SIZE * nes->nes_rom.prg_rom_size;
-        nes->nes_rom.stream_error = NES_STREAM_OK;
-        /* PRG: NES_PRG_CACHE_SLOTS x 8KB LRU cache */
-        nes->nes_rom.prg_rom = (uint8_t*)nes_malloc(8192 * NES_PRG_CACHE_SLOTS);
-        if (nes->nes_rom.prg_rom == NULL) {
-            goto error;
-        }
-        nes_memset(nes->nes_rom.prg_rom, 0, 8192 * NES_PRG_CACHE_SLOTS);
-        /* CHR: NES_CHR_CACHE_SLOTS x 1KB LRU cache */
-        nes->nes_rom.chr_rom = (uint8_t*)nes_malloc(1024 * NES_CHR_CACHE_SLOTS);
-        if (nes->nes_rom.chr_rom == NULL) {
-            goto error;
-        }
-        nes_memset(nes->nes_rom.chr_rom, 0, 1024 * NES_CHR_CACHE_SLOTS);
-        /* Init LRU cache entries */
-        nes->nes_rom.cache_tick = 0;
-        for (int i = 0; i < NES_PRG_CACHE_SLOTS; i++) {
-            nes->nes_rom.prg_cache[i].tag = 0xFFFF;
-            nes->nes_rom.prg_cache[i].last_used = 0;
-        }
-        for (int i = 0; i < NES_CHR_CACHE_SLOTS; i++) {
-            nes->nes_rom.chr_cache[i].tag = 0xFFFF;
-            nes->nes_rom.chr_cache[i].last_used = 0;
-        }
-        /* Keep file handle open for streaming */
-        nes->nes_rom.rom_file = nes_file;
-        nes_file = NULL;
-#else
-        nes->nes_rom.prg_rom = (uint8_t*)nes_malloc(PRG_ROM_UNIT_SIZE * nes->nes_rom.prg_rom_size);
-        if (nes->nes_rom.prg_rom == NULL) {
-            goto error;
-        }
-        if (nes_fread(nes->nes_rom.prg_rom, PRG_ROM_UNIT_SIZE, nes->nes_rom.prg_rom_size, nes_file)==0){
-            goto error;
-        }
-        nes->nes_rom.chr_rom = (uint8_t*)nes_malloc(CHR_ROM_UNIT_SIZE * (nes->nes_rom.chr_rom_size ? nes->nes_rom.chr_rom_size : 1));
-        if (nes->nes_rom.chr_rom == NULL) {
-            goto error;
-        }
-        if (nes->nes_rom.chr_rom_size){
-            if (nes_fread(nes->nes_rom.chr_rom, CHR_ROM_UNIT_SIZE, (nes->nes_rom.chr_rom_size), nes_file)==0){
+        const long data_offset = (long)sizeof(nes_header_info) + (nes_header_info.trainer ? TRAINER_SIZE : 0);
+#if (NES_ROM_STREAM_COMPAT == 1)
+        if (nes_romdb_lookup_stream(nes, nes_file) != NES_OK) goto error;
+        if (nes_rom_needs_resident(&nes->nes_rom)) {
+            if (nes_fseek(nes_file, data_offset, SEEK_SET) != 0) {
+                nes->nes_rom.stream_error = NES_STREAM_ERR_SEEK;
                 goto error;
             }
+        } else
+#endif
+        {
+            if (nes_rom_load_stream(&nes->nes_rom, nes_file, data_offset) != NES_OK) goto error;
+            nes_file = NULL;
+        }
+#endif
+#if (NES_ROM_STREAM != 1) || (NES_ROM_STREAM_COMPAT == 1)
+        if (nes_file != NULL && nes_rom_load_resident(&nes->nes_rom, nes_file) != NES_OK) {
+            goto error;
         }
 #endif
     }else{
@@ -402,9 +465,7 @@ int nes_load_file(nes_t* nes, const char* file_path ){
         nes_rom_apply_trainer(nes, trainer_file, (long)sizeof(nes_header_info)) != NES_OK) {
         goto error;
     }
-#if (NES_ROM_STREAM != 1)
-    nes_fclose(nes_file);
-#endif
+    if (nes_file != NULL) nes_fclose(nes_file);
     return NES_OK;
 error:
     if (nes_file){

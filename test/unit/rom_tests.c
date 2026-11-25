@@ -237,6 +237,15 @@ int test_stream_short_read(void) {
 
     nes = nes_init();
     TEST_CHECK(nes != NULL);
+#if (NES_ROM_STREAM_COMPAT == 1)
+    TEST_EQ_I32(NES_ERROR, nes_load_file(nes, short_path));
+    TEST_EQ_I32(NES_STREAM_ERR_READ, nes_rom_stream_error(nes));
+    TEST_CHECK(nes->nes_rom.rom_file == NULL);
+    TEST_EQ_I32(NES_ERROR, nes_load_file(nes, short_chr_path));
+    TEST_EQ_I32(NES_STREAM_ERR_READ, nes_rom_stream_error(nes));
+    TEST_CHECK(nes->nes_rom.rom_file == NULL);
+    nes_deinit(nes);
+#else
     TEST_EQ_I32(NES_OK, nes_load_file(nes, short_path));
     TEST_EQ_I32(NES_STREAM_ERR_READ, nes_rom_stream_error(nes));
     for (int i = 0; i < NES_PRG_CACHE_SLOTS; ++i) {
@@ -258,6 +267,7 @@ int test_stream_short_read(void) {
     TEST_EQ_U32(0u, nes->nes_ppu.pattern_table[7][0]); /* discard the 0xA5 prefix */
     nes_unload_file(nes);
     nes_deinit(nes);
+#endif
 
     nes = nes_init();
     TEST_CHECK(nes != NULL);

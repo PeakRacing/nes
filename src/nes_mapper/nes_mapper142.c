@@ -134,16 +134,13 @@ static uint8_t nes_mapper_read_sram(nes_t* nes, uint16_t address) {
         return 0;
     }
 #if (NES_ROM_STREAM == 1)
-    return 0;                                          /* see nes_mapper51.c's note */
-#else
-    if (nes->nes_rom.prg_rom == NULL) return 0;
-    {
-        const uint16_t total_8k = (uint16_t)(nes->nes_rom.prg_rom_size * 2u);
-        uint16_t page = (uint16_t)(m->prg[3] & 0x1Fu);
-        if (total_8k != 0u && page >= total_8k) page = (uint16_t)(page % total_8k);
-        return nes->nes_rom.prg_rom[(uint32_t)page * 8192u + (uint16_t)(address & 0x1FFFu)];
-    }
+    if (nes->nes_rom.rom_file != NULL) return 0;   /* see nes_mapper51.c's note */
 #endif
+    if (nes->nes_rom.prg_rom == NULL) return 0;
+    const uint16_t total_8k = (uint16_t)(nes->nes_rom.prg_rom_size * 2u);
+    uint16_t page = (uint16_t)(m->prg[3] & 0x1Fu);
+    if (total_8k != 0u && page >= total_8k) page = (uint16_t)(page % total_8k);
+    return nes->nes_rom.prg_rom[(uint32_t)page * 8192u + (uint16_t)(address & 0x1FFFu)];
 }
 
 /* 16-bit counter advanced by CPU clocks; on $FFFF it reloads, disables itself and fires. */

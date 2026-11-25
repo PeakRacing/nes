@@ -35,10 +35,8 @@
  * Power-on state is bank = 0, mode = 1 (i.e. 32KB of bank 0), which is what the
  * multicarts rely on before they write anything.
  *
- * The $6000-$7FFF window is PRG-ROM, not RAM.  In the streamed-ROM build
- * (NES_ROM_STREAM=1) only the mapper's active banks are resident, so the window is
- * left empty there rather than reaching into the streaming cache; the default build
- * (and every desktop target) serves it directly out of the in-memory image.
+ * The $6000-$7FFF window reads the resident PRG-ROM. A file-backed cache has
+ * no mapping for this window, so the compatibility loader keeps this board in RAM.
  */
 
 typedef struct {
@@ -105,18 +103,13 @@ static uint8_t nes_mapper_read_sram(nes_t* nes, uint16_t address) {
     mapper51_t* m = (mapper51_t*)nes->nes_mapper.mapper_register;
     const uint16_t offset = (uint16_t)(address & 0x1FFFu);
 #if (NES_ROM_STREAM == 1)
-    (void)m;
-    (void)offset;
-    return 0;                                    /* see the file comment */
-#else
-    if (nes->nes_rom.prg_rom == NULL) return 0;
-    {
-        const uint16_t total_8k = (uint16_t)(nes->nes_rom.prg_rom_size * 2u);
-        uint16_t page = m->window_page;
-        if (total_8k != 0u && page >= total_8k) page = (uint16_t)(page % total_8k);
-        return nes->nes_rom.prg_rom[(uint32_t)page * 8192u + offset];
-    }
+    if (nes->nes_rom.rom_file != NULL) return 0;   /* see the file comment */
 #endif
+    if (nes->nes_rom.prg_rom == NULL) return 0;
+    const uint16_t total_8k = (uint16_t)(nes->nes_rom.prg_rom_size * 2u);
+    uint16_t page = m->window_page;
+    if (total_8k != 0u && page >= total_8k) page = (uint16_t)(page % total_8k);
+    return nes->nes_rom.prg_rom[(uint32_t)page * 8192u + offset];
 }
 
 static void nes_mapper_state_reapply(nes_t* nes) {
