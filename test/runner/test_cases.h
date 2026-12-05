@@ -53,6 +53,7 @@ int test_rom_layout(void);
 int test_rom_errors(void);
 int test_rom_header_variants(void);
 int test_stream_consistency(void);
+int test_stream_auto_resident(void);
 int test_stream_short_read(void);
 
 /* mapper */

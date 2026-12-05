@@ -121,6 +121,7 @@ const nes_test_case_t* test_cases(size_t* count) {
         {"mapper", "write storm", test_mapper_write_storm},
         {"mapper", "bank stress", test_mapper_bank_stress},
         {"rom", "stream consistency", test_stream_consistency},
+        {"rom", "stream auto resident", test_stream_auto_resident},
         {"rom", "stream short read fallback", test_stream_short_read},
         {"state", "round-trip determinism", test_state_roundtrip},
         {"state", "header and ROM validation", test_state_validation},

@@ -60,7 +60,7 @@
 #define NES_STATE_BATTERY_FILE  (1)       /* also write the game's battery RAM as <game>.sav */
 #endif
 #ifndef NES_ROM_STREAM
-#define NES_ROM_STREAM          (0)       /* stream ROM banks from file instead of loading entire ROM into RAM */
+#define NES_ROM_STREAM          (0)       /* page large ROMs from file; keep ROMs fitting the cache budget in RAM */
 #endif
 
 /* Nintendo VS. System arcade boards: mapper 99, the RP2C04-xxxx RGB palettes and the cabinet's

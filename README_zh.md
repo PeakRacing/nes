@@ -166,7 +166,7 @@ gitee: https://gitee.com/PeakRacing/nes/releases
 
 - **架构无关**：核心是纯整数 C11，不使用 FPU/DSP 指令，也不依赖任何 ARM 专用扩展（实测在 `cortex-m3`、`arm926ej-s` 上均可编译）。真正的约束是**一帧必须在 16.7 ms 内跑完**（可用 `bench/` 在目标板实测）；带 I/D cache 的 ARM9/ARM11/RISC-V 在相同主频下通常比无 cache 的 Cortex-M 更快 ⇒ 主频要求随架构浮动，表里给的是无 cache Cortex-M 的参考值。
 - 游戏镜像需要**外部存储**（SD/SPI Flash 等）：流式档运行时按需读取；常驻档载入后不再读盘 ⇒ **存储慢或没有存储时选常驻档**，而**大卡带（≥256 KB）必须用流式档**（常驻需要与镜像等量的 RAM）。
-- 流式档的缓存固定占用 `NES_PRG_CACHE_SLOTS×8 KB + NES_CHR_CACHE_SLOTS×1 KB`（默认 6/12 ⇒ 60 KB，下限 5/9 ⇒ 49 KB）⇒ **镜像小于约 60 KB 时常驻反而更省 RAM**（40 KB 的 NROM 只需 24 KB）。
+- 分页缓存预算为 PRG 槽数 × 8 KiB + CHR 槽数 × 1 KiB（默认 6/12 为 60 KiB）。常驻所需的 PRG 与 CHR 总量不超过预算时，加载器直接读入 RAM；无 CHR-ROM 的卡带按 8 KiB CHR-RAM 计算。
 - `NES_COLOR_DEPTH` 仅支持 16/32：16 位 + `NES_RAM_LACK=1`（半帧）的绘图缓冲为 61,440 B，是内存地板；`NES_ENABLE_SOUND=1` 只多 882 B 采样缓冲、帧耗时约 +0.7%。
 
 ## 移植说明
@@ -183,7 +183,7 @@ gitee: https://gitee.com/PeakRacing/nes/releases
 - 可以将`NES_ENABLE_SOUND`设置为0关闭apu以增加运行速度
 - 可以将`NES_RAM_LACK`设置为1使用半屏刷新以减少ram消耗(运行速度会降低)
 - 可以自行配置`NES_FRAME_SKIP`进行跳帧
-- 可以将`NES_ROM_STREAM`设置为1动态从文件切换 bank，此模式只需要40KB 活跃 bank 缓冲区（PRG 32KB + CHR 8KB），文件句柄保持打开，但切换bank速度会下降，为低内存设计
+- 设置 `NES_ROM_STREAM=1` 后，小游戏加载完成即关闭文件，大游戏保留文件句柄按页读取。开启 `NES_ROM_STREAM_COMPAT` 时，需要直接访问卡带的 mapper 仍会常驻。
 - 如果为嵌入式平台使用spi 8字节传输时颜色异常配置`NES_COLOR_SWAP`可进行大小端切换
 
 

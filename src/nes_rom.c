@@ -273,22 +273,29 @@ static void nes_romdb_lookup(nes_t* nes) {
 
 #if (NES_USE_FS == 1)
 
-#if (NES_ROM_STREAM != 1) || (NES_ROM_STREAM_COMPAT == 1)
 static int nes_rom_load_resident(nes_rom_info_t* rom, FILE* file) {
     rom->prg_rom = (uint8_t*)nes_malloc(PRG_ROM_UNIT_SIZE * rom->prg_rom_size);
-    if (rom->prg_rom == NULL ||
-        nes_fread(rom->prg_rom, PRG_ROM_UNIT_SIZE, rom->prg_rom_size, file) != rom->prg_rom_size) {
-        return NES_ERROR;
-    }
+    if (rom->prg_rom == NULL) return NES_ERROR;
+    if (nes_fread(rom->prg_rom, PRG_ROM_UNIT_SIZE, rom->prg_rom_size, file) != rom->prg_rom_size)
+        goto short_read;
     rom->chr_rom = (uint8_t*)nes_malloc(CHR_ROM_UNIT_SIZE * (rom->chr_rom_size ? rom->chr_rom_size : 1));
-    if (rom->chr_rom == NULL ||
-        (rom->chr_rom_size != 0u &&
-         nes_fread(rom->chr_rom, CHR_ROM_UNIT_SIZE, rom->chr_rom_size, file) != rom->chr_rom_size)) {
-        return NES_ERROR;
+    if (rom->chr_rom == NULL) return NES_ERROR;
+    if (rom->chr_rom_size != 0u) {
+        if (nes_fread(rom->chr_rom, CHR_ROM_UNIT_SIZE, rom->chr_rom_size, file) != rom->chr_rom_size)
+            goto short_read;
     }
-    return NES_OK;
-}
+#if (NES_ROM_STREAM == 1)
+    else {
+        nes_memset(rom->chr_rom, 0, CHR_ROM_UNIT_SIZE);
+    }
 #endif
+    return NES_OK;
+short_read:
+#if (NES_ROM_STREAM == 1)
+    rom->stream_error = NES_STREAM_ERR_READ;
+#endif
+    return NES_ERROR;
+}
 
 #if (NES_ROM_STREAM == 1)
 static int nes_rom_load_stream(nes_rom_info_t* rom, FILE* file, long data_offset) {
@@ -349,6 +356,35 @@ static int nes_rom_needs_resident(const nes_rom_info_t* rom) {
     }
 }
 #endif
+
+/* Resident loads leave the file with the caller until trainer setup is complete.
+ * Only a paged load transfers ownership to the cache. */
+static int nes_rom_load_payload(nes_t* nes, FILE** file, long data_offset) {
+    nes_rom_info_t* rom = &nes->nes_rom;
+    size_t resident_bytes = (size_t)PRG_ROM_UNIT_SIZE * rom->prg_rom_size +
+                            (size_t)CHR_ROM_UNIT_SIZE * (rom->chr_rom_size ? rom->chr_rom_size : 1u);
+    size_t cache_bytes = (size_t)8192 * NES_PRG_CACHE_SLOTS + (size_t)1024 * NES_CHR_CACHE_SLOTS;
+    if (resident_bytes <= cache_bytes) {
+        if (nes_rom_load_resident(rom, *file) != NES_OK) return NES_ERROR;
+#if (NES_ROM_STREAM_COMPAT == 1)
+        nes_romdb_lookup(nes);
+#endif
+        return NES_OK;
+    }
+#if (NES_ROM_STREAM_COMPAT == 1)
+    if (nes_romdb_lookup_stream(nes, *file) != NES_OK) return NES_ERROR;
+    if (nes_rom_needs_resident(rom)) {
+        if (nes_fseek(*file, data_offset, SEEK_SET) != 0) {
+            rom->stream_error = NES_STREAM_ERR_SEEK;
+            return NES_ERROR;
+        }
+        return nes_rom_load_resident(rom, *file);
+    }
+#endif
+    if (nes_rom_load_stream(rom, *file, data_offset) != NES_OK) return NES_ERROR;
+    *file = NULL;
+    return NES_OK;
+}
 #endif
 
 int nes_load_file(nes_t* nes, const char* file_path ){
@@ -415,24 +451,9 @@ int nes_load_file(nes_t* nes, const char* file_path ){
         if (nes->nes_rom.prg_rom_size == 0u) goto error;
 #if (NES_ROM_STREAM == 1)
         const long data_offset = (long)sizeof(nes_header_info) + (nes_header_info.trainer ? TRAINER_SIZE : 0);
-#if (NES_ROM_STREAM_COMPAT == 1)
-        if (nes_romdb_lookup_stream(nes, nes_file) != NES_OK) goto error;
-        if (nes_rom_needs_resident(&nes->nes_rom)) {
-            if (nes_fseek(nes_file, data_offset, SEEK_SET) != 0) {
-                nes->nes_rom.stream_error = NES_STREAM_ERR_SEEK;
-                goto error;
-            }
-        } else
-#endif
-        {
-            if (nes_rom_load_stream(&nes->nes_rom, nes_file, data_offset) != NES_OK) goto error;
-            nes_file = NULL;
-        }
-#endif
-#if (NES_ROM_STREAM != 1) || (NES_ROM_STREAM_COMPAT == 1)
-        if (nes_file != NULL && nes_rom_load_resident(&nes->nes_rom, nes_file) != NES_OK) {
-            goto error;
-        }
+        if (nes_rom_load_payload(nes, &nes_file, data_offset) != NES_OK) goto error;
+#else
+        if (nes_rom_load_resident(&nes->nes_rom, nes_file) != NES_OK) goto error;
 #endif
     }else{
         goto error;

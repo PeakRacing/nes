@@ -177,9 +177,7 @@ Four notes:
 - Game images need **external storage** (SD/SPI flash). The streaming tiers read on demand; the resident tier
   stops touching storage after loading, so choose it when storage is slow or absent - while **cartridges of
   256 KB and up require the streaming tier** (resident needs as much RAM as the image itself).
-- Streaming caches cost `NES_PRG_CACHE_SLOTS x 8 KB + NES_CHR_CACHE_SLOTS x 1 KB` (60 KB at the default 6/12,
-  49 KB at the 5/9 minimum), so **below roughly 60 KB of image the resident tier uses less RAM** (a 40 KB NROM
-  needs only 24 KB).
+- The paging budget is 8 KiB per PRG slot plus 1 KiB per CHR slot (60 KiB at the default 6/12 and 49 KiB at the 5/9 minimum). A 40 KiB NROM automatically uses 40 KiB for its cartridge data.
 - `NES_COLOR_DEPTH` supports 16 or 32 only: 16-bit with `NES_RAM_LACK=1` (half frame) gives a 61,440 byte draw
   buffer, which is the memory floor; `NES_ENABLE_SOUND=1` adds just 882 bytes of sample buffer and about 0.7% frame time.
 
@@ -197,7 +195,7 @@ Four notes:
 - `NES_ENABLE_SOUND` can be set to 0 to turn off the APU to increase the running speed
 - `NES_RAM_LACK` can be set to 1, using a half-screen refresh to reduce RAM consumption (running at a slower speed)
 - You can configure `NES_FRAME_SKIP` to skip frames
-- `NES_ROM_STREAM` can be set to 1 to dynamically switch banks from a file. This mode only requires a 40KB active bank buffer (PRG 32KB, CHR 8KB). The file handle remains open, but the bank switching speed will decrease. It is designed for low memory.
+- With `NES_ROM_STREAM=1`, file loading keeps the cartridge in RAM when PRG plus CHR fits the configured cache budget (count 8 KiB for CHR RAM). Larger cartridges keep the file open for paging. With `NES_ROM_STREAM_COMPAT=1`, boards requiring direct ROM access also load into RAM.
 - If SPI 8-byte transmission is used for embedded platforms, the color anomaly configuration `NES_COLOR_SWAP` can be used to switch the large and small ends
 
 
